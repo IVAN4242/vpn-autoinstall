@@ -44,6 +44,8 @@ NGINX_SITE="/etc/nginx/sites-available/selfsteal"
 NGINX_SNIPPET="/etc/nginx/snippets/selfsteal-site.conf"
 NGINX_DROPIN="/etc/systemd/system/nginx.service.d/selfsteal.conf"
 SYSCTL_FILE="/etc/sysctl.d/90-vpn-tuning.conf"
+CABINET_DIR="/usr/local/lib/cabinet-login"
+CABINET_NGINX_LIMIT="/etc/nginx/conf.d/cabinet-login.conf"
 
 ASSUME_YES=0
 RERUN=0
@@ -169,7 +171,7 @@ is_port() { [[ "$1" =~ ^[0-9]+$ ]] && (($1 >= 1 && $1 <= 65535)); }
 is_port_or_off() { [[ "$1" == "0" ]] || is_port "$1"; }
 is_positive() { [[ "$1" =~ ^[1-9][0-9]*$ ]]; }
 is_credential() { [[ "$1" =~ ^[A-Za-z0-9._-]{4,64}$ ]]; }
-is_site_choice() { [[ "$1" =~ ^[123]$ ]]; }
+is_site_choice() { [[ "$1" =~ ^[1-4]$ ]]; }
 is_xui_version() { [[ "$1" == "latest" || "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
 port_busy() {
@@ -371,7 +373,8 @@ collect_settings() {
     info "  1) Студия — лендинг небольшой компании"
     info "  2) Заметки — личный блог"
     info "  3) Заглушка — «Сайт скоро откроется»"
-    ask VK_SITE_CHOICE "Шаблон" "1" is_site_choice "Выберите 1, 2 или 3."
+    info "  4) Личный кабинет — вход по имени клиента и ID подписки, ведёт на страницу подписки 3x-ui"
+    ask VK_SITE_CHOICE "Шаблон" "1" is_site_choice "Выберите от 1 до 4."
     local default_title=${VK_DOMAIN%%.*}
     ask VK_SITE_TITLE "Название сайта" "${default_title^}"
 
@@ -425,7 +428,7 @@ collect_settings() {
 
     echo
     info "${C_BOLD}Будет установлено:${C_OFF}"
-    info "  Сайт:           https://$VK_DOMAIN$(tls_port_suffix)"
+    info "  Сайт:           https://$VK_DOMAIN$(tls_port_suffix)$(cabinet_enabled && printf ' (личный кабинет)' || true)"
     info "  Hysteria2:      UDP $VK_HY2_PORT${VK_HY2_OBFS_PORT:+, UDP $VK_HY2_OBFS_PORT (salamander)}"
     info "  VLESS Vision:   TCP $VK_TLS_PORT${VK_XHTTP_PATH:+; VLESS XHTTP на том же порту}${VK_WS_PATH:+; VLESS WebSocket на том же порту}"
     info "  Панель 3x-ui:   $VK_XUI_VERSION, TCP $VK_PANEL_PORT, скрытый путь"
@@ -452,6 +455,7 @@ pick_ws_settings() {
 
 adguard_enabled() { [[ "$VK_ADGUARD" =~ ^[YyДд] ]]; }
 bot_enabled() { [[ "$VK_BOT" =~ ^[YyДд] ]]; }
+cabinet_enabled() { [[ "$VK_SITE_CHOICE" == "4" ]]; }
 
 tls_port_suffix() {
     [[ "$VK_TLS_PORT" == "443" ]] || printf ':%s' "$VK_TLS_PORT"
@@ -576,10 +580,11 @@ nginx_listen_adguard() {
 
 setup_site() {
     step "Сайт для маскировки и nginx"
-    local web_root="/var/www/$VK_DOMAIN" template xhttp_block="" ws_block=""
+    local web_root="/var/www/$VK_DOMAIN" template xhttp_block="" ws_block="" cabinet_block=""
     case "$VK_SITE_CHOICE" in
         2) template=notes ;;
         3) template=minimal ;;
+        4) template=cabinet ;;
         *) template=studio ;;
     esac
 
@@ -588,6 +593,17 @@ setup_site() {
     if [[ ! -f "$web_root/index.html" ]]; then
         render "$SOURCE_DIR/templates/site/$template/index.html" "$web_root/index.html" \
             "SITE_TITLE=$(html_escape "$VK_SITE_TITLE")"
+    fi
+    if cabinet_enabled; then
+        [[ -f "$web_root/429.html" ]] || render "$SOURCE_DIR/templates/site/cabinet/429.html" "$web_root/429.html" \
+            "SITE_TITLE=$(html_escape "$VK_SITE_TITLE")"
+        [[ -f "$web_root/assets/cabinet.css" ]] ||
+            install -D -m 644 "$SOURCE_DIR/templates/site/cabinet/assets/cabinet.css" "$web_root/assets/cabinet.css"
+        cabinet_block=$(<"$SOURCE_DIR/templates/nginx-cabinet.location")
+        # Защита формы входа от перебора: зона задаётся на уровне http
+        printf '%s\n' 'limit_req_zone $binary_remote_addr zone=cabinet_login:1m rate=10r/m;' >"$CABINET_NGINX_LIMIT"
+    else
+        rm -f "$CABINET_NGINX_LIMIT"
     fi
 
     if [[ -n "$VK_XHTTP_PATH" ]]; then
@@ -602,7 +618,8 @@ setup_site() {
                 "WS_PATH=$VK_WS_PATH" "WS_LOCAL_PORT=$VK_WS_LOCAL_PORT"
         )
     fi
-    render "$SOURCE_DIR/templates/nginx-site.snippet" "$NGINX_SNIPPET" "WEB_ROOT=$web_root"
+    render "$SOURCE_DIR/templates/nginx-site.snippet" "$NGINX_SNIPPET" "WEB_ROOT=$web_root" \
+        "CABINET_LOCATION=$cabinet_block"
     render "$SOURCE_DIR/templates/nginx-selfsteal.conf" "$NGINX_SITE" \
         "SOCKET_H1=$SOCKET_H1" "LISTEN_H2=$(nginx_listen_h2)" "DOMAIN=$VK_DOMAIN" \
         "XHTTP_LOCATION=$xhttp_block" "WS_LOCATION=$ws_block" "ACME_ROOT=$ACME_ROOT" "TLS_PORT_SUFFIX=$(tls_port_suffix)"
@@ -777,6 +794,46 @@ provision_inbounds() {
     ok "Инбаунды созданы"
 }
 
+# Личный кабинет: сервис проверяет логин и пароль по базе панели.
+setup_cabinet() {
+    if ! cabinet_enabled; then
+        if [[ -f /etc/systemd/system/cabinet-login.service ]]; then
+            quiet systemctl disable --now cabinet-login || true
+            rm -f /etc/systemd/system/cabinet-login.service
+            rm -rf "$CABINET_DIR"
+            systemctl daemon-reload
+        fi
+        return 0
+    fi
+    step "Личный кабинет"
+    install -d -m 755 "$CABINET_DIR"
+    install -m 644 "$SOURCE_DIR/scripts/cabinet_login.py" "$CABINET_DIR/"
+    render "$SOURCE_DIR/templates/cabinet-login.service" /etc/systemd/system/cabinet-login.service \
+        "DOMAIN=$VK_DOMAIN" "CABINET_DIR=$CABINET_DIR"
+    systemctl daemon-reload
+    quiet systemctl enable cabinet-login
+    quiet systemctl restart cabinet-login
+    ok "Вход в личный кабинет ведёт на страницу подписки: https://$VK_DOMAIN:$(xui_sub_port)/…"
+}
+
+# Порт страницы подписки 3x-ui; если в базе его нет, действует значение панели по умолчанию.
+xui_sub_port() {
+    python3 -I - <<'EOF' 2>/dev/null || echo 2096
+import sqlite3
+con = sqlite3.connect("file:/etc/x-ui/x-ui.db?mode=ro", uri=True)
+row = con.execute("SELECT value FROM settings WHERE key = 'subPort'").fetchone()
+print(row[0] if row and row[0] else 2096)
+EOF
+}
+
+# Неверный логин должен вернуть на главную с ошибкой: значит, nginx дошёл до сервиса.
+check_cabinet() {
+    local location
+    location=$(curl -sS -m 10 --resolve "$VK_DOMAIN:$VK_TLS_PORT:127.0.0.1" -o /dev/null -w '%{redirect_url}' \
+        -d 'login=-&password=-' "https://$VK_DOMAIN:$VK_TLS_PORT/login")
+    [[ "$location" == *"/?error=1" ]]
+}
+
 setup_bot() {
     bot_enabled || return 0
     step "Telegram-бот"
@@ -857,6 +914,8 @@ setup_firewall() {
     quiet ufw allow "$VK_HY2_PORT/udp"
     [[ -z "$VK_HY2_OBFS_PORT" ]] || quiet ufw allow "$VK_HY2_OBFS_PORT/udp"
     [[ -z "$VK_ADGUARD_PORT" ]] || quiet ufw allow "$VK_ADGUARD_PORT/tcp"
+    # После входа в личный кабинет браузер открывает страницу подписки 3x-ui
+    ! cabinet_enabled || quiet ufw allow "$(xui_sub_port)/tcp"
     if quiet ufw --force enable; then
         ok "UFW включён, открыты только нужные порты"
     else
@@ -902,6 +961,10 @@ verify_install() {
             --resolve "$VK_DOMAIN:$VK_ADGUARD_PORT:127.0.0.1" -o /dev/null "https://$VK_DOMAIN:$VK_ADGUARD_PORT/login.html"
         check_item "Xray использует AdGuard как DNS" grep -q 'dns_inbound' /usr/local/x-ui/bin/config.json
     fi
+    if cabinet_enabled; then
+        check_item "сервис cabinet-login работает" systemctl is-active cabinet-login
+        check_item "форма входа отвечает" check_cabinet
+    fi
     if bot_enabled; then
         sleep 3
         check_item "сервис vpnbot работает" systemctl is-active vpnbot
@@ -918,6 +981,9 @@ check_xray() {
 print_summary() {
     printf '\n%s%s══ Установка завершена ══%s\n\n' "$C_GREEN" "$C_BOLD" "$C_OFF"
     info "Сайт:          https://$VK_DOMAIN$(tls_port_suffix)"
+    if cabinet_enabled; then
+        info "               личный кабинет: логин — имя клиента в 3x-ui, пароль — его ID подписки"
+    fi
     info "Панель 3x-ui:  https://$VK_DOMAIN:$VK_PANEL_PORT/$VK_WEB_PATH/"
     info "Логин:         $VK_PANEL_USER"
     info "Пароль:        $VK_PANEL_PASS"
@@ -988,6 +1054,7 @@ main() {
     setup_adguard
     install_xui
     provision_inbounds
+    setup_cabinet
     setup_tuning
     setup_firewall
     setup_bot

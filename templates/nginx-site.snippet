@@ -12,6 +12,7 @@ location / {
     try_files $uri $uri/ =404;
 }
 
+__CABINET_LOCATION__
 location ~ /\. {
     deny all;
 }

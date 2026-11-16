@@ -195,10 +195,14 @@ def stats_text(record, client, used, last_online, admin=False):
         lines.append(f'📊 <b>Статистика: @{html.escape(username)}</b>')
         lines.append(f'ID: <code>{int(record.get("tg_id") or 0)}</code>')
         lines.append(f'Email: <code>{html.escape(record.get("email") or "")}</code>')
+        if client and client.get('subId'):
+            lines.append(f'ID подписки: <code>{html.escape(client["subId"])}</code>')
         lines.append(f'В списке: {"✅ да" if record.get("enabled", True) else "⛔ нет"}')
     else:
         lines.append('📊 <b>Ваша статистика</b>')
         lines.append(f'Пользователь: @{html.escape(username)}')
+        if client and client.get('subId'):
+            lines.append(f'ID подписки: <code>{html.escape(client["subId"])}</code>')
     lines.append(f'Статус: {status_line(record, client, used)}')
     if client:
         expiry = int(client.get('expiryTime') or 0)

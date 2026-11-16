@@ -1,0 +1,13 @@
+# Личный кабинет: проверка логина в cabinet-login.service
+location = /login {
+    limit_req zone=cabinet_login burst=5 nodelay;
+    limit_req_status 429;
+    error_page 429 /429.html;
+    client_max_body_size 4k;
+    proxy_pass http://unix:/run/cabinet-login/http.sock;
+    proxy_set_header Host $host;
+}
+
+location = /429.html {
+    internal;
+}

@@ -24,9 +24,9 @@ install -d -m 700 "$backup"
 cp -a /var/lib/vpnbot/users.json /etc/x-ui/x-ui.db "$STATE_FILE" /etc/vpnbot.env \
     /opt/AdGuardHome/AdGuardHome.yaml "$backup/" 2>/dev/null || true
 
-systemctl disable --now vpnbot x-ui AdGuardHome 2>/dev/null || true
-rm -f /etc/systemd/system/vpnbot.service /etc/systemd/system/x-ui.service /etc/systemd/system/AdGuardHome.service
-rm -rf /opt/AdGuardHome
+systemctl disable --now vpnbot x-ui AdGuardHome cabinet-login 2>/dev/null || true
+rm -f /etc/systemd/system/cabinet-login.service /etc/systemd/system/vpnbot.service /etc/systemd/system/x-ui.service /etc/systemd/system/AdGuardHome.service
+rm -rf /opt/AdGuardHome /usr/local/lib/cabinet-login
 rm -rf /opt/vpnbot /var/lib/vpnbot /etc/vpnbot.env /usr/local/x-ui /etc/x-ui /usr/bin/x-ui /var/log/x-ui
 userdel vpnbot 2>/dev/null || true
 
@@ -39,7 +39,7 @@ rm -rf "/root/cert/$VK_DOMAIN"
 rm -f /etc/nginx/sites-enabled/selfsteal /etc/nginx/sites-available/selfsteal \
     /etc/nginx/snippets/selfsteal-site.conf /etc/systemd/system/nginx.service.d/selfsteal.conf \
     /etc/nginx/sites-enabled/adguard-panel /etc/nginx/sites-available/adguard-panel \
-    /etc/nginx/snippets/adguard-proxy.conf
+    /etc/nginx/snippets/adguard-proxy.conf /etc/nginx/conf.d/cabinet-login.conf
 rm -rf "/var/www/$VK_DOMAIN" /var/www/acme
 systemctl daemon-reload
 systemctl stop nginx 2>/dev/null || true

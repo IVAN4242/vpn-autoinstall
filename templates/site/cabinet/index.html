@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0b0420">
+<title>__SITE_TITLE__ — личный кабинет</title>
+<link rel="stylesheet" href="/assets/cabinet.css">
+</head>
+<body>
+<div class="sun" aria-hidden="true"></div>
+<div class="grid" aria-hidden="true"></div>
+<header>__SITE_TITLE__</header>
+<main>
+  <form class="card" method="post" action="/login" autocomplete="on">
+    <h1>Личный кабинет</h1>
+    <p class="sub">Войдите, чтобы открыть материалы по вашему проекту.</p>
+    <div class="error" id="err" role="alert">Неверный логин или пароль.</div>
+    <label for="login">Логин</label>
+    <input id="login" name="login" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+    <label for="password">Пароль</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit" id="btn">Войти</button>
+    <p class="help">Забыли данные для входа? Напишите вашему менеджеру.</p>
+  </form>
+</main>
+<footer>© __SITE_TITLE__</footer>
+<script>
+  if (new URLSearchParams(location.search).has('error')) {
+    document.getElementById('err').classList.add('show');
+    history.replaceState(null, '', '/');
+  }
+  document.querySelector('form').addEventListener('submit', function () {
+    document.getElementById('btn').disabled = true;
+  });
+  window.addEventListener('pageshow', function () {
+    document.getElementById('btn').disabled = false;
+  });
+</script>
+</body>
+</html>

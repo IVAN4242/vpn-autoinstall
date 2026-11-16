@@ -1,0 +1,29 @@
+[Unit]
+Description=Cabinet login (3x-ui subscription redirect)
+After=network.target x-ui.service
+
+[Service]
+Environment=SUB_HOST=__DOMAIN__
+Environment=CABINET_SOCKET=/run/cabinet-login/http.sock
+ExecStart=/usr/bin/python3 -I __CABINET_DIR__/cabinet_login.py
+RuntimeDirectory=cabinet-login
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=3
+
+# Сервису нужно только читать базу панели и слушать свой сокет.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
